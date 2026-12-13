@@ -178,7 +178,8 @@ async function loadFiles(pane) {
         updateStatusBar();
         updatePaneColors();
     } else {
-        listElement.innerHTML = `<div style="color: #FF0000;">Error: ${result.error}</div>`;
+        listElement.innerHTML = '<div style="color: #FF0000;"></div>';
+        listElement.firstElementChild.textContent = `Error: ${result.error}`;
     }
 }
 
@@ -893,10 +894,13 @@ async function showShareDialog(file) {
         // Visual feedback: Add a pending item to the list
         const pendingDiv = document.createElement('div');
         pendingDiv.className = 'share-permission-item share-pending-item';
-        pendingDiv.innerHTML = `
-            <span class="share-permission-email">${email} <em>(pending)</em></span>
-            <span class="share-permission-role">${role === 'reader' ? 'Viewer' : role === 'commenter' ? 'Commenter' : 'Editor'}</span>
-        `;
+        const pendingEmail = pendingDiv.appendChild(document.createElement('span'));
+        pendingEmail.className = 'share-permission-email';
+        pendingEmail.textContent = `${email} `;
+        pendingEmail.appendChild(document.createElement('em')).textContent = '(pending)';
+        const pendingRole = pendingDiv.appendChild(document.createElement('span'));
+        pendingRole.className = 'share-permission-role';
+        pendingRole.textContent = role === 'reader' ? 'Viewer' : role === 'commenter' ? 'Commenter' : 'Editor';
         sharePermissionsList.appendChild(pendingDiv);
     };
 
@@ -1126,7 +1130,8 @@ async function loadFilePermissionsAndAccess(fileId) {
             sharePermissionsList.innerHTML = '<div class="share-loading">Could not load permissions</div>';
         }
     } catch (error) {
-        sharePermissionsList.innerHTML = `<div class="share-loading">Error: ${error.message}</div>`;
+        sharePermissionsList.innerHTML = '<div class="share-loading"></div>';
+        sharePermissionsList.firstElementChild.textContent = `Error: ${error.message}`;
     }
 }
 
@@ -1233,7 +1238,8 @@ function displayPermissions(permissions, fileId) {
 
                     // Visual feedback
                     div.classList.add('share-pending-removal');
-                    emailSpan.innerHTML = `${email} <em>(will be removed)</em>`;
+                    emailSpan.textContent = `${email} `;
+                    emailSpan.appendChild(document.createElement('em')).textContent = '(will be removed)';
                     roleSelect.disabled = true;
 
                     statusInfo.textContent = `Will remove access for ${email} (pending)`;
@@ -1505,13 +1511,14 @@ function showInputDialog(title, prompt, defaultValue) {
         const dialogButtons = dialogOverlay.querySelector('.dialog-buttons');
 
         dialogTitle.textContent = title;
-        dialogContent.innerHTML = `
-            ${prompt}
-            <input type="text" class="dialog-input" value="${defaultValue}" />
-        `;
+        // Build with DOM APIs: prompt/defaultValue may contain Drive file names
+        dialogContent.textContent = prompt;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'dialog-input';
+        input.value = defaultValue;
+        dialogContent.appendChild(input);
         dialogButtons.innerHTML = '';
-
-        const input = dialogContent.querySelector('.dialog-input');
 
         const okButton = document.createElement('button');
         okButton.className = 'dialog-button';
@@ -1997,9 +2004,11 @@ function showSelectionDialog(title, prompt, options, defaultIndex = 0) {
 
         dialogTitle.textContent = title;
         dialogContent.innerHTML = `
-            <div style="margin-bottom: 10px;">${prompt}</div>
+            <div style="margin-bottom: 10px;"></div>
             <div class="selection-list" style="border: 2px solid #00FFFF; background-color: #000088; padding: 5px;"></div>
         `;
+        // Prompt may contain a Drive file name: insert as text, never HTML
+        dialogContent.firstElementChild.textContent = prompt;
 
         const selectionList = dialogContent.querySelector('.selection-list');
         let selectedIndex = defaultIndex;

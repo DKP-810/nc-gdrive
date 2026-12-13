@@ -140,6 +140,7 @@ ipcMain.handle('authenticate', async () => {
 
       const server = http.createServer(async (req, res) => {
         const qs = new url.URL(req.url, 'http://localhost:3000').searchParams;
+        const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
         const code = qs.get('code');
         const oauthError = qs.get('error');
 
@@ -154,7 +155,7 @@ ipcMain.handle('authenticate', async () => {
         res.writeHead(200, { 'Content-Type': 'text/html' });
 
         if (oauthError) {
-          res.end(`<html><body><h1>Authentication failed</h1><p>${oauthError}</p></body></html>`);
+          res.end(`<html><body><h1>Authentication failed</h1><p>${escapeHtml(oauthError)}</p></body></html>`);
           finish({ success: false, error: `Google returned: ${oauthError}` });
           return;
         }
@@ -166,7 +167,7 @@ ipcMain.handle('authenticate', async () => {
           res.end('<html><body><h1>Authentication successful!</h1><p>You can close this window and return to the app.</p></body></html>');
           finish({ success: true, tokens });
         } catch (error) {
-          res.end(`<html><body><h1>Authentication failed</h1><p>${error.message}</p></body></html>`);
+          res.end(`<html><body><h1>Authentication failed</h1><p>${escapeHtml(error.message)}</p></body></html>`);
           finish({ success: false, error: error.message });
         }
       });

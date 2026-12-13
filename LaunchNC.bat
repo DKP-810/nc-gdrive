@@ -12,7 +12,9 @@ echo Starting Norton Commander Clone...
 if not exist "%SRC%\electron.exe" (
     echo Windows Electron not found. Installing dependencies...
     pushd "%~dp0"
-    call npm install
+    if not exist node_modules call npm install
+    rem Electron 42+ no longer downloads its binary during npm install
+    call npx install-electron
     popd
     if not exist "%SRC%\electron.exe" goto :error
 )
