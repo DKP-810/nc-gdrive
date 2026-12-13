@@ -73,7 +73,7 @@ async function init() {
     if (result.success) {
         showMainScreen();
     } else {
-        authStatus.textContent = 'Authentication failed. Please restart the app.';
+        authStatus.textContent = `Authentication failed: ${result.error || 'unknown error'}. Please restart the app.`;
     }
 }
 

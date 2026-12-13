@@ -344,16 +344,15 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
 - Google Cloud Project with Drive API enabled
 - OAuth 2.0 credentials (Web application type)
 
-**Installation:**
-```bash
-cd d:\Claude\projects\Norton_Commander_Clone
-npm install
-```
+**Where it lives:**
+- Source is in WSL at `~/apps/nc-gdrive`; it runs as a **Windows** app.
+- Git: `origin` = Forgejo on Argus (`ssh://git@argus:2222/deven/nc-gdrive.git`), which push-mirrors to GitHub (remote `github`).
 
-**Running:**
-```bash
-npm start
-```
+**Installation:** run `npm install` with **Windows** npm, never Linux npm (it would replace the Windows Electron binary). `LaunchNC.bat` does this automatically if Electron is missing.
+
+**Running:** double-click `LaunchNC.bat`. Electron crashes (GPU `error_code=18`) when `electron.exe` itself runs from a `\\wsl.localhost` path, so the launcher copies Electron to `%LOCALAPPDATA%\nc-gdrive\electron` (on first run or Electron version change) and runs it against the WSL app folder. `npm start` won't work from the WSL path.
+
+**OAuth note:** the Google Cloud app is in "Testing" mode, so refresh tokens expire after 7 days and the app re-prompts for sign-in.
 
 **First Time Setup:**
 1. Download OAuth credentials from Google Cloud Console

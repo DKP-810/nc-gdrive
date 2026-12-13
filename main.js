@@ -128,33 +128,61 @@ ipcMain.handle('authenticate', async () => {
       scope: SCOPES,
     });
 
-    // Open auth URL in default browser
-    require('electron').shell.openExternal(authUrl);
+    // Start local server to catch redirect. Every path ends in finish() so the
+    // renderer never waits forever.
+    return new Promise((resolve) => {
+      let timer;
+      const finish = (result) => {
+        clearTimeout(timer);
+        server.close();
+        resolve(result);
+      };
 
-    // Start local server to catch redirect
-    return new Promise((resolve, reject) => {
       const server = http.createServer(async (req, res) => {
-        try {
-          if (req.url.indexOf('/?code=') > -1) {
-            const qs = new url.URL(req.url, 'http://localhost:3000').searchParams;
-            const code = qs.get('code');
+        const qs = new url.URL(req.url, 'http://localhost:3000').searchParams;
+        const code = qs.get('code');
+        const oauthError = qs.get('error');
 
-            res.writeHead(200, { 'Content-Type': 'text/html' });
-            res.end('<html><body><h1>Authentication successful!</h1><p>You can close this window and return to the app.</p></body></html>');
-
-            server.close();
-
-            // Exchange code for tokens
-            const { tokens } = await oauth2Client.getToken(code);
-            oauth2Client.setCredentials(tokens);
-            setTokens(tokens);
-
-            resolve({ success: true, tokens });
-          }
-        } catch (error) {
-          reject(error);
+        // Ignore unrelated requests (e.g. /favicon.ico)
+        if (!code && !oauthError) {
+          res.writeHead(404);
+          res.end();
+          return;
         }
-      }).listen(3000);
+
+        console.log('OAuth redirect received:', req.url.replace(/code=[^&]+/, 'code=<redacted>'));
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+
+        if (oauthError) {
+          res.end(`<html><body><h1>Authentication failed</h1><p>${oauthError}</p></body></html>`);
+          finish({ success: false, error: `Google returned: ${oauthError}` });
+          return;
+        }
+
+        try {
+          const { tokens } = await oauth2Client.getToken(code);
+          oauth2Client.setCredentials(tokens);
+          setTokens(tokens);
+          res.end('<html><body><h1>Authentication successful!</h1><p>You can close this window and return to the app.</p></body></html>');
+          finish({ success: true, tokens });
+        } catch (error) {
+          res.end(`<html><body><h1>Authentication failed</h1><p>${error.message}</p></body></html>`);
+          finish({ success: false, error: error.message });
+        }
+      });
+
+      server.on('error', (error) => {
+        finish({ success: false, error: `Could not listen on port 3000: ${error.message}` });
+      });
+
+      timer = setTimeout(() => {
+        finish({ success: false, error: 'Timed out waiting for Google sign-in (5 minutes).' });
+      }, 5 * 60 * 1000);
+
+      server.listen(3000, () => {
+        // Open the browser only once we're ready to receive the redirect
+        require('electron').shell.openExternal(authUrl);
+      });
     });
   } catch (error) {
     return { success: false, error: error.message };
