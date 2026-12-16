@@ -200,7 +200,7 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
 
 **Core Functionality:**
 - Full dual-pane file browser with keyboard navigation
-- Google OAuth2 authentication with token persistence
+- Google OAuth2 (Desktop client, PKCE loopback, bring-your-own client import) with token persistence
 - F1 Refresh - Reload current directory
 - F4 Edit Menu - File operations (Rename implemented, Share/File Organization coming soon)
 - F5 Copy, F6 Move, F7 Mkdir, F8 Delete operations
@@ -280,7 +280,7 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
 - `renderer.js` - UI logic, keyboard handlers, file rendering
 - `index.html` - Main layout structure
 - `styles.css` - DOS styling and color themes
-- `client_secret_*.json` - OAuth credentials (gitignored)
+- OAuth client: imported at runtime into `userData/credentials.json` (never in the repo)
 
 **Drag and Drop:**
 - **Drag IN**: Drag files from Windows Explorer into either pane to upload to Google Drive
@@ -352,14 +352,9 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
 
 **Running:** double-click `LaunchNC.bat`. Electron crashes (GPU `error_code=18`) when `electron.exe` itself runs from a `\\wsl.localhost` path, so the launcher copies Electron to `%LOCALAPPDATA%\nc-gdrive\electron` (on first run or Electron version change) and runs it against the WSL app folder. `npm start` won't work from the WSL path.
 
-**OAuth note:** the Google Cloud app is in "Testing" mode, so refresh tokens expire after 7 days and the app re-prompts for sign-in.
+**OAuth (bring your own client):** the app ships no OAuth client. Each user creates a **Desktop app** OAuth client in their own Google Cloud project and imports its JSON from the sign-in screen (press I). It's saved to `userData/credentials.json` (Windows: `%APPDATA%\norton-commander-drive\`), next to `tokens.json`, so nothing secret lives in the repo and each machine imports once. Sign-in is the loopback flow with PKCE on a random 127.0.0.1 port. "Web application" clients are rejected. Projects should be published to "In production" (unverified is fine for a single user), otherwise refresh tokens expire after 7 days. The full setup steps are in README.md → Google Cloud Setup.
 
-**First Time Setup:**
-1. Download OAuth credentials from Google Cloud Console
-2. Save as `client_secret_*.json` in project root
-3. File is gitignored for security
-4. Update `main.js:45` if filename differs
-5. First run will open browser for OAuth consent
+**First Time Setup:** follow README.md → Google Cloud Setup, launch the app, press I and pick the downloaded JSON.
 
 ### 🎯 Next Priorities
 

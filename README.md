@@ -13,8 +13,8 @@ A desktop application that recreates the classic Norton Commander dual-pane file
 ## Prerequisites
 
 - Node.js (v14 or higher)
-- A Google Cloud project with Drive API enabled
-- OAuth 2.0 credentials (already configured in this project)
+- A Google account
+- Your own Google OAuth client (free, about 10 minutes; see [Google Cloud Setup](#google-cloud-setup))
 
 ## Installation
 
@@ -23,7 +23,29 @@ A desktop application that recreates the classic Norton Commander dual-pane file
 npm install
 ```
 
-2. Ensure your Google OAuth credentials file is in the project root (already present)
+2. Create your Google OAuth client (see below). You import it from inside the app on first launch.
+
+## Google Cloud Setup
+
+This app doesn't ship with an OAuth client. You use your own, so your Drive access goes through a Google Cloud project only you control. You only do this once.
+
+1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a new project (any name, e.g. "NC Drive").
+2. **Enable APIs:** APIs & Services → Library. Enable **Google Drive API** and **People API** (People API is used for contact suggestions when sharing).
+3. **Set up the consent screen:** Google Auth Platform (or APIs & Services → OAuth consent screen) → Get started.
+   - App name: anything; support email: your email.
+   - Audience: **External**.
+   - Contact information: your email. Accept the policy and create.
+4. **Create the client:** Google Auth Platform → Clients → Create client.
+   - Application type: **Desktop app** (not "Web application").
+   - Name: anything. Click Create, then **Download JSON**. Keep this file private.
+5. **Publish the app:** Google Auth Platform → Audience → **Publish app** → Confirm.
+   - In "Testing" mode Google expires your sign-in every 7 days. In production it lasts until you revoke it.
+   - You don't need verification: you are the only user of your own project.
+6. Launch the app and press **I** on the sign-in screen to import the JSON file you downloaded. Then sign in.
+
+When you sign in, Google shows **"Google hasn't verified this app."** That's expected, because the "app" is your own project. Click **Advanced → Go to (your app name) (unsafe)** and grant the permissions.
+
+The imported client is stored in the app's settings folder (`%APPDATA%\norton-commander-drive\credentials.json` on Windows, `~/.config/norton-commander-drive/` on Linux), along with your sign-in tokens.
 
 ## Running the Application
 
@@ -40,7 +62,7 @@ npm run dev
 ## First Time Setup
 
 1. When you first launch the app, you'll see an authentication screen
-2. Press ENTER to start the Google OAuth flow
+2. Press I to import your OAuth client JSON (first launch only); sign-in then starts automatically
 3. Your default browser will open - sign in to your Google account
 4. Grant the necessary permissions for Drive access
 5. You'll see a success message - return to the app
@@ -73,7 +95,6 @@ Norton_Commander_Clone/
 ├── index.html              # Application layout
 ├── styles.css              # DOS-themed styling
 ├── package.json            # Project configuration
-├── client_secret_*.json    # Google OAuth credentials
 └── README.md               # This file
 ```
 
@@ -83,12 +104,11 @@ Norton_Commander_Clone/
 - **Electron** - Desktop application framework
 - **Google Drive API v3** - File operations and authentication
 - **OAuth 2.0** - Secure Google authentication
-- **electron-store** - Persistent token storage
 
 ### How It Works
 
-1. **Authentication**: Uses OAuth 2.0 flow with a local server on port 3000 to catch the redirect
-2. **Token Storage**: Securely stores access tokens using electron-store
+1. **Authentication**: OAuth 2.0 loopback flow with PKCE for a "Desktop app" client. A local listener on a random port on 127.0.0.1 catches Google's redirect.
+2. **Token Storage**: Tokens are saved as `tokens.json` in the app's settings folder
 3. **Drive API**: All file operations go through Google Drive API v3
 4. **Dual Panes**: Each pane maintains its own navigation state independently
 5. **Keyboard Events**: Centralized keyboard handler routes function keys to appropriate actions
@@ -111,9 +131,11 @@ Norton_Commander_Clone/
 ## Troubleshooting
 
 ### Authentication Issues
-- Make sure port 3000 is not in use by another application
-- Check that your OAuth credentials are valid
-- Try deleting stored tokens: Find electron-store config and delete `tokens` entry
+- **"This is a Web application client"**: create a client of type **Desktop app** and import that instead.
+- **`access_blocked` / "app is being tested"**: publish the app (Audience → Publish app), or add your account as a test user.
+- **Signed out every 7 days**: your project is still in Testing mode; publish it.
+- **`invalid_client`**: the client was deleted or its secret changed. Download the JSON again and press I to import it.
+- Delete `tokens.json` from the app's settings folder to force a fresh sign-in.
 
 ### Can't See Files
 - Verify you granted Drive permissions during OAuth

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const { google } = require('googleapis');
 const http = require('http');
@@ -42,22 +42,32 @@ function deleteTokens() {
   }
 }
 
-// Load OAuth credentials
-let credentials, client_id, client_secret, redirect_uris, oauth2Client;
+// OAuth client credentials. Users bring their own "Desktop app" client from
+// Google Cloud Console; it is imported once and kept in the userData folder.
+let CREDENTIALS_FILE;
+let oauth2Client;
 
-try {
-  credentials = require('./client_secret_2_68079929091-9kj0qlt5qd227l1n4sb5jlho62plou0b.apps.googleusercontent.com.json');
-  ({ client_id, client_secret, redirect_uris } = credentials.web);
+function parseDesktopCredentials(json) {
+  const creds = JSON.parse(json);
+  if (creds.web) {
+    throw new Error('This is a "Web application" client. Create an OAuth client of type "Desktop app" instead.');
+  }
+  if (!creds.installed?.client_id || !creds.installed?.client_secret) {
+    throw new Error('Not a Google OAuth client file (expected a "Desktop app" client JSON).');
+  }
+  return creds.installed;
+}
 
-  // OAuth2 client
-  oauth2Client = new google.auth.OAuth2(
-    client_id,
-    client_secret,
-    redirect_uris[0]
-  );
-} catch (error) {
-  console.error('Error loading OAuth credentials:', error);
-  console.error('Make sure client_secret_2_68079929091-9kj0qlt5qd227l1n4sb5jlho62plou0b.apps.googleusercontent.com.json exists');
+function loadCredentials() {
+  try {
+    if (!fs.existsSync(CREDENTIALS_FILE)) return false;
+    const { client_id, client_secret } = parseDesktopCredentials(fs.readFileSync(CREDENTIALS_FILE, 'utf8'));
+    oauth2Client = new google.auth.OAuth2(client_id, client_secret);
+    return true;
+  } catch (error) {
+    console.error('Error loading OAuth credentials:', error);
+    return false;
+  }
 }
 
 // Scopes for Google Drive, Contacts, and Directory access
@@ -91,6 +101,8 @@ function createWindow() {
 app.whenReady().then(() => {
   // Initialize TOKEN_FILE path now that app is ready
   TOKEN_FILE = path.join(app.getPath('userData'), 'tokens.json');
+  CREDENTIALS_FILE = path.join(app.getPath('userData'), 'credentials.json');
+  loadCredentials();
 
   createWindow();
 
@@ -103,8 +115,34 @@ app.on('window-all-closed', function () {
   if (process.platform !== 'darwin') app.quit();
 });
 
+// Import a Desktop-app OAuth client JSON chosen by the user
+ipcMain.handle('import-credentials', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select your Google OAuth client file (client_secret_*.json)',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile']
+  });
+  if (canceled || !filePaths.length) return { success: false, error: 'No file selected.' };
+
+  try {
+    const json = fs.readFileSync(filePaths[0], 'utf8');
+    parseDesktopCredentials(json);
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(CREDENTIALS_FILE, json, 'utf8');
+    deleteTokens(); // tokens belong to the previous client
+    loadCredentials();
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
 // Handle authentication
 ipcMain.handle('authenticate', async () => {
+  if (!oauth2Client) {
+    return { success: false, needsCredentials: true, error: 'No Google OAuth client set up yet.' };
+  }
+
   try {
     // Check if we have stored tokens
     const tokens = getTokens();
@@ -122,16 +160,14 @@ ipcMain.handle('authenticate', async () => {
       }
     }
 
-    // Generate auth URL
-    const authUrl = oauth2Client.generateAuthUrl({
-      access_type: 'offline',
-      scope: SCOPES,
-    });
+    const { codeVerifier, codeChallenge } = await oauth2Client.generateCodeVerifierAsync();
 
-    // Start local server to catch redirect. Every path ends in finish() so the
-    // renderer never waits forever.
-    return new Promise((resolve) => {
+    // Loopback flow for Desktop clients: listen on a random free port and
+    // have Google redirect there. Every path ends in finish() so the renderer
+    // never waits forever.
+    return await new Promise((resolve) => {
       let timer;
+      let redirectUri;
       const finish = (result) => {
         clearTimeout(timer);
         server.close();
@@ -139,7 +175,7 @@ ipcMain.handle('authenticate', async () => {
       };
 
       const server = http.createServer(async (req, res) => {
-        const qs = new url.URL(req.url, 'http://localhost:3000').searchParams;
+        const qs = new url.URL(req.url, redirectUri).searchParams;
         const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
         const code = qs.get('code');
         const oauthError = qs.get('error');
@@ -151,7 +187,6 @@ ipcMain.handle('authenticate', async () => {
           return;
         }
 
-        console.log('OAuth redirect received:', req.url.replace(/code=[^&]+/, 'code=<redacted>'));
         res.writeHead(200, { 'Content-Type': 'text/html' });
 
         if (oauthError) {
@@ -161,7 +196,7 @@ ipcMain.handle('authenticate', async () => {
         }
 
         try {
-          const { tokens } = await oauth2Client.getToken(code);
+          const { tokens } = await oauth2Client.getToken({ code, codeVerifier, redirect_uri: redirectUri });
           oauth2Client.setCredentials(tokens);
           setTokens(tokens);
           res.end('<html><body><h1>Authentication successful!</h1><p>You can close this window and return to the app.</p></body></html>');
@@ -173,16 +208,25 @@ ipcMain.handle('authenticate', async () => {
       });
 
       server.on('error', (error) => {
-        finish({ success: false, error: `Could not listen on port 3000: ${error.message}` });
+        finish({ success: false, error: `Could not start sign-in listener: ${error.message}` });
       });
 
       timer = setTimeout(() => {
         finish({ success: false, error: 'Timed out waiting for Google sign-in (5 minutes).' });
       }, 5 * 60 * 1000);
 
-      server.listen(3000, () => {
+      server.listen(0, '127.0.0.1', () => {
+        redirectUri = `http://127.0.0.1:${server.address().port}`;
+        const authUrl = oauth2Client.generateAuthUrl({
+          access_type: 'offline',
+          prompt: 'consent', // always return a refresh token, even on re-auth
+          scope: SCOPES,
+          redirect_uri: redirectUri,
+          code_challenge_method: 'S256',
+          code_challenge: codeChallenge
+        });
         // Open the browser only once we're ready to receive the redirect
-        require('electron').shell.openExternal(authUrl);
+        shell.openExternal(authUrl);
       });
     });
   } catch (error) {

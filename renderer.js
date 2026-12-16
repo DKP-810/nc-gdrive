@@ -64,16 +64,48 @@ async function init() {
     setupKeyboardListeners();
     setupDragAndDrop();
 
-    // Try to authenticate
+    // Auth screen keys: Enter retries sign-in, I imports an OAuth client file
+    document.addEventListener('keydown', (e) => {
+        if (authScreen.classList.contains('hidden') || authInProgress) return;
+        if (e.key === 'Enter') {
+            authenticate();
+        } else if (e.key === 'i' || e.key === 'I') {
+            importCredentials();
+        }
+    });
+
+    authenticate();
+}
+
+let authInProgress = false;
+
+async function authenticate() {
     const authStatus = document.querySelector('.auth-status');
-    authStatus.textContent = 'Authenticating...';
+    authInProgress = true;
+    authStatus.textContent = 'Authenticating... (finish signing in from your browser)';
 
     const result = await ipcRenderer.invoke('authenticate');
+    authInProgress = false;
 
     if (result.success) {
         showMainScreen();
+    } else if (result.needsCredentials) {
+        authStatus.textContent = 'No Google OAuth client set up yet. Press I to import your client_secret_*.json (see README: Google Cloud Setup).';
     } else {
-        authStatus.textContent = `Authentication failed: ${result.error || 'unknown error'}. Please restart the app.`;
+        authStatus.textContent = `Authentication failed: ${result.error || 'unknown error'}. Press ENTER to retry, or I to import a different client file.`;
+    }
+}
+
+async function importCredentials() {
+    const authStatus = document.querySelector('.auth-status');
+    authInProgress = true;
+    const result = await ipcRenderer.invoke('import-credentials');
+    authInProgress = false;
+
+    if (result.success) {
+        authenticate();
+    } else {
+        authStatus.textContent = `Import failed: ${result.error} Press I to try again.`;
     }
 }
 
