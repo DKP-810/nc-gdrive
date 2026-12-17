@@ -120,6 +120,8 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
 ### Google Drive API Scopes Needed
 - `https://www.googleapis.com/auth/drive` (full access) OR
 - `https://www.googleapis.com/auth/drive.file` (limited to app-created files - may be too restrictive)
+- `https://www.googleapis.com/auth/contacts.readonly` and `https://www.googleapis.com/auth/contacts.other.readonly` for share suggestions (saved contacts and "Other contacts", the people Gmail/Drive remember you emailed or shared with)
+- Stored tokens missing a scope in `SCOPES` are discarded at startup, so adding a scope triggers a fresh sign-in
 
 ### Error Handling
 - Network errors: Show user-friendly message, allow retry
@@ -255,7 +257,7 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
   - Proper keyboard isolation prevents background pane interaction
   - Auto-refreshes both panes when viewing same directory
 - **Share** - Full sharing functionality with permissions management
-  - Add people with autocomplete (directory + personal contacts)
+  - Add people with autocomplete (saved contacts + Other contacts, with names)
   - Change user roles (Viewer/Commenter/Editor)
   - Remove access for specific users
   - General access controls (Restricted/Organization/Anyone with link)
@@ -300,7 +302,7 @@ Unless otherwise specified: DRY, YAGNI, KISS, Pragmatic. Ask questions for clari
 - `list-shared-files` - Shared files with owner info
 - `list-trashed-files` - List files in trash with owner info
 - `search-files` - Search Drive by filename and content
-- `search-contacts` - Dual-search (directory + personal contacts)
+- `search-contacts` - Searches saved contacts and Other contacts in parallel (after a one-time warmup query); returns `{ email, name }` objects
 - `copy-file`, `move-file`, `delete-file` - File operations (delete moves to trash)
 - `restore-file` - Restore file from trash
 - `delete-file-forever` - Permanently delete file from trash

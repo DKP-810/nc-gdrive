@@ -70,12 +70,21 @@ function loadCredentials() {
   }
 }
 
-// Scopes for Google Drive, Contacts, and Directory access
+// Scopes: Drive, plus saved contacts and "Other contacts" (people you have
+// emailed or shared with) for share-dialog suggestions, as Drive's own
+// share box does.
 const SCOPES = [
   'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/contacts.readonly',
-  'https://www.googleapis.com/auth/directory.readonly'
+  'https://www.googleapis.com/auth/contacts.other.readonly'
 ];
+
+// Stored tokens from before a scope was added lack it; sign in again then.
+function tokensHaveAllScopes(tokens) {
+  if (!tokens.scope) return false;
+  const granted = new Set(tokens.scope.split(/\s+/));
+  return SCOPES.every(s => granted.has(s));
+}
 
 let mainWindow;
 
@@ -145,7 +154,11 @@ ipcMain.handle('authenticate', async () => {
 
   try {
     // Check if we have stored tokens
-    const tokens = getTokens();
+    let tokens = getTokens();
+    if (tokens && !tokensHaveAllScopes(tokens)) {
+      deleteTokens(); // granted before a permission was added; ask again
+      tokens = null;
+    }
     if (tokens) {
       oauth2Client.setCredentials(tokens);
 
@@ -545,122 +558,69 @@ ipcMain.handle('set-general-access', async (event, fileId, accessType, role = 'r
   }
 });
 
-// Handle search contacts - searches both directory and personal contacts
-ipcMain.handle('search-contacts', async (event, query) => {
-  try {
-    console.log('Searching contacts for:', query);
-    const people = google.people({ version: 'v1', auth: oauth2Client });
-    const queryLower = query.toLowerCase();
+// Contact suggestions for the share dialog. Searches saved contacts and
+// "Other contacts" (people you have emailed or shared with), which is where
+// most of Drive's own share suggestions come from.
+//
+// Google's search cache needs a warmup request with an empty query before
+// results are complete; send it once per session, for both sources.
+let contactsWarmup = null;
 
-    let allMatches = [];
-
-    // 1. Search Directory Contacts (organization contacts like *.howellschools.com)
-    try {
-      console.log('Searching directory contacts...');
-      const directoryResponse = await people.people.searchDirectoryPeople({
-        query: query,
-        readMask: 'names,emailAddresses',
-        pageSize: 50, // Get up to 50 directory matches
-        sources: ['DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE'] // Organization contacts
-      });
-
-      if (directoryResponse.data.people) {
-        console.log(`Found ${directoryResponse.data.people.length} directory contacts`);
-
-        directoryResponse.data.people.forEach(person => {
-          if (person.emailAddresses && person.emailAddresses.length > 0) {
-            const email = person.emailAddresses[0].value;
-            const name = person.names?.[0]?.displayName || '';
-
-            allMatches.push({
-              email: email,
-              name: name,
-              source: 'directory' // Mark as directory contact for priority
-            });
-          }
-        });
-      } else {
-        console.log('No directory contacts found');
-      }
-    } catch (dirError) {
-      console.warn('Directory search failed (this is normal if not in Workspace):', dirError.message);
-      // Don't fail completely if directory search doesn't work
-    }
-
-    // 2. Search Personal Contacts
-    try {
-      console.log('Searching personal contacts...');
-
-      // Use searchContacts API for better search results
-      const personalResponse = await people.people.searchContacts({
-        query: query,
-        readMask: 'names,emailAddresses',
-        pageSize: 30 // Get up to 30 personal matches
-      });
-
-      if (personalResponse.data.results) {
-        console.log(`Found ${personalResponse.data.results.length} personal contacts`);
-
-        personalResponse.data.results.forEach(result => {
-          const person = result.person;
-          if (person.emailAddresses && person.emailAddresses.length > 0) {
-            const email = person.emailAddresses[0].value;
-            const name = person.names?.[0]?.displayName || '';
-
-            allMatches.push({
-              email: email,
-              name: name,
-              source: 'personal'
-            });
-          }
-        });
-      } else {
-        console.log('No personal contacts found');
-      }
-    } catch (personalError) {
-      console.warn('Personal contacts search failed:', personalError.message);
-      // Continue even if personal search fails
-    }
-
-    // Remove duplicates (prefer directory contacts over personal)
-    const uniqueEmails = new Set();
-    const uniqueMatches = [];
-
-    // First add directory contacts (priority)
-    allMatches
-      .filter(m => m.source === 'directory')
-      .forEach(match => {
-        const emailLower = match.email.toLowerCase();
-        if (!uniqueEmails.has(emailLower)) {
-          uniqueEmails.add(emailLower);
-          uniqueMatches.push(match);
-        }
-      });
-
-    // Then add personal contacts
-    allMatches
-      .filter(m => m.source === 'personal')
-      .forEach(match => {
-        const emailLower = match.email.toLowerCase();
-        if (!uniqueEmails.has(emailLower)) {
-          uniqueEmails.add(emailLower);
-          uniqueMatches.push(match);
-        }
-      });
-
-    // Extract just the email addresses for return
-    const contacts = uniqueMatches
-      .map(m => m.email)
-      .slice(0, 10); // Limit to 10 suggestions total
-
-    console.log(`Returning ${contacts.length} unique contacts:`, contacts);
-    return { success: true, contacts };
-
-  } catch (error) {
-    console.error('Contact search error:', error.message);
-    console.error('Error details:', error);
-    return { success: true, contacts: [], error: error.message };
+function warmUpContactSearch(people) {
+  if (!contactsWarmup) {
+    contactsWarmup = Promise.allSettled([
+      people.people.searchContacts({ query: '', readMask: 'names,emailAddresses' }),
+      people.otherContacts.search({ query: '', readMask: 'names,emailAddresses' })
+    ]).then(results => {
+      if (results.some(r => r.status === 'rejected')) contactsWarmup = null; // retry next time
+    });
   }
+  return contactsWarmup;
+}
+
+// Every address of every person, with the person's name.
+function contactsFromResults(results) {
+  const contacts = [];
+  for (const { person } of results || []) {
+    const name = person?.names?.[0]?.displayName || '';
+    for (const { value } of person?.emailAddresses || []) {
+      if (value) contacts.push({ email: value, name });
+    }
+  }
+  return contacts;
+}
+
+ipcMain.handle('search-contacts', async (event, query) => {
+  if (!oauth2Client) return { success: true, contacts: [] };
+  const people = google.people({ version: 'v1', auth: oauth2Client });
+  const readMask = 'names,emailAddresses';
+
+  await warmUpContactSearch(people);
+
+  const [saved, other] = await Promise.allSettled([
+    people.people.searchContacts({ query, readMask, pageSize: 30 }),
+    people.otherContacts.search({ query, readMask, pageSize: 30 })
+  ]);
+  if (saved.status === 'rejected') console.warn('Saved contacts search failed:', saved.reason.message);
+  if (other.status === 'rejected') console.warn('Other contacts search failed:', other.reason.message);
+
+  // Saved contacts first, then Other contacts; one entry per address.
+  const seen = new Set();
+  const contacts = [];
+  for (const r of [saved, other]) {
+    if (r.status !== 'fulfilled') continue;
+    for (const c of contactsFromResults(r.value.data.results)) {
+      const key = c.email.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        contacts.push(c);
+      }
+    }
+  }
+
+  const error = saved.status === 'rejected' && other.status === 'rejected'
+    ? saved.reason.message : undefined;
+  return { success: true, contacts: contacts.slice(0, 10), error };
 });
 
 // Handle listing recent files

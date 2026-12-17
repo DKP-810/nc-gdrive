@@ -797,6 +797,7 @@ async function showShareDialog(file) {
     let emailSuggestionIndex = -1;
     let emailSuggestions = [];
     let debounceTimer = null;
+    let latestSearch = 0; // answers to older searches are dropped
 
     const cleanup = () => {
         shareOverlay.classList.add('hidden');
@@ -818,6 +819,9 @@ async function showShareDialog(file) {
     const emailInputHandler = (e) => {
         const query = e.target.value.trim();
 
+        const searchId = ++latestSearch;
+        if (debounceTimer) clearTimeout(debounceTimer);
+
         if (query.length < 2) {
             shareEmailSuggestions.classList.add('hidden');
             emailSuggestions = [];
@@ -825,9 +829,10 @@ async function showShareDialog(file) {
         }
 
         // Debounce the autocomplete search
-        if (debounceTimer) clearTimeout(debounceTimer);
         debounceTimer = setTimeout(async () => {
-            emailSuggestions = await searchContacts(query);
+            const results = await searchContacts(query);
+            if (searchId !== latestSearch) return; // a newer search is under way
+            emailSuggestions = results;
             displayEmailSuggestions(emailSuggestions);
         }, 300);
     };
@@ -847,9 +852,18 @@ async function showShareDialog(file) {
             const suggestion = suggestions[index];
             const div = document.createElement('div');
             div.className = 'share-email-suggestion';
-            div.textContent = suggestion;
+            if (suggestion.name) {
+                const name = document.createElement('span');
+                name.className = 'share-suggestion-name';
+                name.textContent = suggestion.name;
+                div.append(name, ' ');
+            }
+            const email = document.createElement('span');
+            email.className = 'share-suggestion-email';
+            email.textContent = suggestion.email;
+            div.appendChild(email);
             div.addEventListener('click', () => {
-                shareEmailInput.value = suggestion;
+                shareEmailInput.value = suggestion.email;
                 shareEmailSuggestions.classList.add('hidden');
                 shareEmailInput.focus();
             });
@@ -874,7 +888,7 @@ async function showShareDialog(file) {
                 updateSuggestionSelection(suggestions);
             } else if (e.key === 'Enter' && emailSuggestionIndex >= 0) {
                 e.preventDefault();
-                shareEmailInput.value = emailSuggestions[emailSuggestionIndex];
+                shareEmailInput.value = emailSuggestions[emailSuggestionIndex].email;
                 shareEmailSuggestions.classList.add('hidden');
             } else if (e.key === 'Escape') {
                 e.preventDefault();

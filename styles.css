@@ -797,7 +797,7 @@ body {
     right: 0;
     background-color: #000088;
     border: 1px solid #00FFFF;
-    max-height: 150px;
+    max-height: 260px;
     overflow-y: auto;
     z-index: 1001;
 }
@@ -819,6 +819,23 @@ body {
 
 .share-email-suggestion.selected {
     background-color: #00FFFF;
+    color: #000000;
+}
+
+.share-suggestion-name {
+    color: #FFFF55;
+}
+
+.share-suggestion-email {
+    color: #AAAAAA;
+}
+
+.share-suggestion-name + .share-suggestion-email::before {
+    content: '\00B7  ';
+}
+
+.share-email-suggestion.selected .share-suggestion-name,
+.share-email-suggestion.selected .share-suggestion-email {
     color: #000000;
 }
 
